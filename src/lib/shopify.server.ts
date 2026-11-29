@@ -358,3 +358,178 @@ export async function leerTienda(tienda: TiendaShopify) {
     throw e;
   }
 }
+
+const QUERY_PEDIDOS = /* GraphQL */ `
+  query Pedidos($after: String, $query: String) {
+    orders(first: 50, after: $after, query: $query, sortKey: CREATED_AT) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        name
+        createdAt
+        cancelledAt
+        sourceName
+        displayFinancialStatus
+        note
+        tags
+        retailLocation {
+          name
+        }
+        customAttributes {
+          key
+          value
+        }
+        totalPriceSet {
+          shopMoney {
+            amount
+          }
+        }
+        totalDiscountsSet {
+          shopMoney {
+            amount
+          }
+        }
+        lineItems(first: 30) {
+          nodes {
+            title
+            variantTitle
+            sku
+            quantity
+            originalUnitPriceSet {
+              shopMoney {
+                amount
+              }
+            }
+          }
+        }
+        transactions(first: 20) {
+          kind
+          status
+          gateway
+          formattedGateway
+          manualPaymentGateway
+          processedAt
+          amountSet {
+            shopMoney {
+              amount
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+type Dinero = { shopMoney: { amount: string } };
+type Pedido = {
+  name: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  sourceName: string | null;
+  displayFinancialStatus: string | null;
+  note: string | null;
+  tags: string[];
+  retailLocation: { name: string } | null;
+  customAttributes: { key: string; value: string | null }[];
+  totalPriceSet: Dinero;
+  totalDiscountsSet: Dinero | null;
+  lineItems: {
+    nodes: {
+      title: string;
+      variantTitle: string | null;
+      sku: string | null;
+      quantity: number;
+      originalUnitPriceSet: Dinero;
+    }[];
+  };
+  transactions: {
+    kind: string;
+    status: string;
+    gateway: string | null;
+    formattedGateway: string | null;
+    manualPaymentGateway: boolean;
+    processedAt: string | null;
+    amountSet: Dinero;
+  }[];
+};
+type PaginaPedidos = {
+  orders: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Pedido[] };
+};
+
+export type PagoShopify = {
+  tipo: string;
+  estado: string;
+  metodo: string;
+  manual: boolean;
+  monto: number;
+  fecha: string | null;
+};
+
+export type VentaShopify = {
+  pedido: string;
+  fecha: string;
+  anulada: boolean;
+  canal: string;
+  ubicacion: string | null;
+  estado_pago: string | null;
+  productos: string;
+  unidades: number;
+  descuentos: number;
+  total: number;
+  pagos: PagoShopify[];
+  nota: string | null;
+  datos_adicionales: string | null;
+  etiquetas: string;
+};
+
+/** Pedidos de una tienda entre dos instantes (ISO), con sus pagos tal como quedaron en Shopify. */
+export async function pedidosTienda(tienda: TiendaShopify, desde: string, hasta: string) {
+  const ventas: VentaShopify[] = [];
+  const query = `created_at:>='${desde}' created_at:<'${hasta}'`;
+  let after: string | null = null;
+  for (let pagina = 0; pagina < 60; pagina++) {
+    const data: PaginaPedidos = await graphql<PaginaPedidos>(tienda, QUERY_PEDIDOS, {
+      after,
+      query,
+    });
+    for (const p of data.orders.nodes) {
+      ventas.push({
+        pedido: p.name,
+        fecha: p.createdAt,
+        anulada: !!p.cancelledAt,
+        canal: p.sourceName ?? "",
+        ubicacion: p.retailLocation?.name ?? null,
+        estado_pago: p.displayFinancialStatus,
+        productos: p.lineItems.nodes
+          .map(
+            (l) =>
+              `${l.quantity > 1 ? `${l.quantity} x ` : ""}${l.title}${l.variantTitle ? ` (${l.variantTitle})` : ""}`,
+          )
+          .join(" · "),
+        unidades: p.lineItems.nodes.reduce((s, l) => s + l.quantity, 0),
+        descuentos: Number(p.totalDiscountsSet?.shopMoney.amount ?? 0),
+        total: Number(p.totalPriceSet.shopMoney.amount),
+        pagos: p.transactions.map((t) => ({
+          tipo: t.kind,
+          estado: t.status,
+          metodo: t.formattedGateway || t.gateway || "",
+          manual: t.manualPaymentGateway,
+          monto: Number(t.amountSet.shopMoney.amount),
+          fecha: t.processedAt,
+        })),
+        nota: p.note,
+        datos_adicionales:
+          p.customAttributes
+            .filter((a) => a.value)
+            .map((a) => `${a.key}: ${a.value}`)
+            .join(" · ") || null,
+        etiquetas: p.tags.join(", "),
+      });
+    }
+    if (!data.orders.pageInfo.hasNextPage) break;
+    after = data.orders.pageInfo.endCursor;
+  }
+  return ventas;
+}

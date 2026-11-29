@@ -141,3 +141,64 @@ export const redShopify = createServerFn({ method: "GET" })
       return { ok: false as const, mensaje: "No se pudo consultar la red del servidor." };
     }
   });
+
+const DIA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Inicio de un día en hora de Chile (cambia entre -03:00 y -04:00 según la época del año). */
+function inicioDiaChile(dia: string) {
+  for (const desfase of ["-03:00", "-04:00"]) {
+    const d = new Date(`${dia}T00:00:00${desfase}`);
+    const hora = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Santiago",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(d);
+    if (hora === "00") return d;
+  }
+  return new Date(`${dia}T00:00:00-03:00`);
+}
+
+const sinMilisegundos = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** Ventas de una tienda Shopify entre dos días (ambos incluidos), con sus pagos. */
+export const ventasShopify = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { tienda: string; desde: string; hasta: string }) =>
+    z
+      .object({
+        tienda: z.string().refine(esTiendaShopify),
+        desde: z.string().regex(DIA),
+        hasta: z.string().regex(DIA),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if (!(await autorizado(context))) return { ok: false as const, mensaje: SIN_PERMISO };
+    if (!esTiendaShopify(data.tienda)) return { ok: false as const, mensaje: "Tienda no válida" };
+    const desde = inicioDiaChile(data.desde);
+    /* "hasta" incluye el día completo: se corta al inicio del día siguiente */
+    const siguiente = new Date(`${data.hasta}T12:00:00Z`);
+    siguiente.setUTCDate(siguiente.getUTCDate() + 1);
+    const hasta = inicioDiaChile(siguiente.toISOString().slice(0, 10));
+    if (hasta <= desde) return { ok: false as const, mensaje: "El rango de fechas no es válido." };
+    if (hasta.getTime() - desde.getTime() > 93 * 24 * 3600_000) {
+      return { ok: false as const, mensaje: "Elige un rango de hasta 3 meses." };
+    }
+    const { pedidosTienda } = await import("@/lib/shopify.server");
+    try {
+      const ventas = await pedidosTienda(
+        data.tienda,
+        sinMilisegundos(desde),
+        sinMilisegundos(hasta),
+      );
+      return { ok: true as const, ventas };
+    } catch (e) {
+      const mensaje = e instanceof Error ? e.message : String(e);
+      return {
+        ok: false as const,
+        mensaje: /approved|protected customer data/i.test(mensaje)
+          ? `Shopify todavía no autoriza a la app a leer pedidos: ${mensaje}`
+          : mensaje,
+      };
+    }
+  });

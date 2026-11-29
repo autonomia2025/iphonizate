@@ -11,6 +11,7 @@ import {
   guardarLinkShopify,
   leerShopify,
   redShopify,
+  ventasShopify,
 } from "@/lib/shopify.functions";
 import {
   TIENDAS_SHOPIFY,
@@ -238,6 +239,10 @@ export function PanelShopify() {
 
       {viendo && <TablaProductos tienda={viendo} />}
 
+      <DescargarVentas
+        conectadas={(conexiones.data ?? []).filter((c) => c.estado === "conectada")}
+      />
+
       <details className="mt-4 text-xs text-muted-foreground">
         <summary className="cursor-pointer">Datos de red para la lista de IP permitidas</summary>
         <div className="mt-2 space-y-1">
@@ -275,6 +280,90 @@ function VenceLink({ link }: { link: string | null }) {
         ? "El link venció: genera uno nuevo en Shopify (Distribution) y pégalo con Cambiar link."
         : `El link sirve hasta el ${vence.toLocaleDateString("es-CL", { dateStyle: "long" })}.`}
     </span>
+  );
+}
+
+const hoyChile = (diasAtras = 0) =>
+  new Date(Date.now() - diasAtras * 86_400_000).toLocaleDateString("en-CA", {
+    timeZone: "America/Santiago",
+  });
+
+/** Historial de ventas de Shopify en Excel, con el nombre exacto de cada método de pago. */
+function DescargarVentas({ conectadas }: { conectadas: ConexionShopify[] }) {
+  const ventas = useServerFn(ventasShopify);
+  const [tienda, setTienda] = useState<TiendaShopify | "">("");
+  const [desde, setDesde] = useState(() => hoyChile(3));
+  const [hasta, setHasta] = useState(() => hoyChile());
+  const [bajando, setBajando] = useState(false);
+
+  if (conectadas.length === 0) return null;
+  const elegida = conectadas.find((c) => c.tienda === tienda) ?? conectadas[0]!;
+
+  const descargar = async () => {
+    if (!desde || !hasta || desde > hasta) {
+      toast.error("Revisa las fechas: la primera tiene que ser anterior a la segunda.");
+      return;
+    }
+    setBajando(true);
+    try {
+      const r = await ventas({ data: { tienda: elegida.tienda, desde, hasta } });
+      if (!r.ok)
+        return void toast.error("No se pudieron leer las ventas", { description: r.mensaje });
+      if (r.ventas.length === 0) return void toast.info("No hay ventas en esas fechas");
+      const { exportarVentasShopify } = await import("@/lib/shopifyVentas");
+      await exportarVentasShopify(r.ventas, elegida.nombre, desde, hasta);
+      toast.success(`Excel con ${r.ventas.length} ventas de ${elegida.nombre}`);
+    } finally {
+      setBajando(false);
+    }
+  };
+
+  return (
+    <div className="solid-panel mt-4 p-4">
+      <h3 className="font-medium">Ventas de Shopify</h3>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Descarga en Excel las ventas de una tienda, con el método de pago tal como quedó en Shopify
+        (por ejemplo, "Tarjeta de crédito Amaru") y la nota de cada pedido.
+      </p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="text-xs text-muted-foreground">
+          Tienda
+          <select
+            className={`${campo} mt-1 w-44`}
+            value={elegida.tienda}
+            onChange={(e) => setTienda(e.target.value as TiendaShopify)}
+          >
+            {conectadas.map((c) => (
+              <option key={c.tienda} value={c.tienda}>
+                {c.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-muted-foreground">
+          Desde
+          <input
+            type="date"
+            className={`${campo} mt-1 w-40`}
+            value={desde}
+            onChange={(e) => setDesde(e.target.value)}
+          />
+        </label>
+        <label className="text-xs text-muted-foreground">
+          Hasta
+          <input
+            type="date"
+            className={`${campo} mt-1 w-40`}
+            value={hasta}
+            onChange={(e) => setHasta(e.target.value)}
+          />
+        </label>
+        <Button type="button" size="sm" disabled={bajando} onClick={() => void descargar()}>
+          {bajando && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+          Descargar Excel
+        </Button>
+      </div>
+    </div>
   );
 }
 
