@@ -179,7 +179,11 @@ export function CorregirPagoModal({
                   className={`${campo} mt-2`}
                   value={f.nombre}
                   placeholder={
-                    f.metodo === "partePago" ? "Equipo recibido" : "Nombre de quien pagó"
+                    f.metodo === "partePago"
+                      ? "Equipo recibido"
+                      : f.metodo === "credito"
+                        ? "Máquina o detalle (ej. Amaru)"
+                        : "Nombre de quien pagó"
                   }
                   aria-label="Nombre del pagador"
                   onChange={(e) => actualizar(f.key, { nombre: e.target.value })}

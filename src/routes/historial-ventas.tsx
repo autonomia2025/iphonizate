@@ -334,6 +334,17 @@ function HistorialVentasPage() {
       " · ",
     ) || "—";
 
+  /* Cada pago con su monto y el comentario que se anotó al cobrar (ej. "Crédito $500.000 (Amaru)") */
+  const detallePagos = (
+    pagos: { metodo: string; monto: number; nombre_pagador: string | null }[] | null,
+  ) =>
+    (pagos ?? [])
+      .map((p) => {
+        const nota = p.nombre_pagador?.trim();
+        return `${METODO_ETIQUETA[p.metodo as MetodoPago] ?? p.metodo} ${formatCLP(p.monto)}${nota ? ` (${nota})` : ""}`;
+      })
+      .join(" · ");
+
   const puedeEliminar = permisoBorrar.data === true;
 
   /* Costo de los servicios (batería, pantalla…) que corresponden a cada equipo vendido: los
@@ -430,6 +441,7 @@ function HistorialVentasPage() {
             : {}),
           "Total venta": idx === 0 ? v.total : "",
           Pago: idx === 0 ? metodos(v.pagos) : "",
+          "Detalle del pago": idx === 0 ? detallePagos(v.pagos) : "",
           Entrega: idx === 0 ? entregaTexto(v.id) : "",
           Anulada: v.anulada ? "Sí" : "",
         };
@@ -439,6 +451,27 @@ function HistorialVentasPage() {
     hoja["!cols"] = Object.keys(filasExcel[0] ?? {}).map((k) => ({ wch: Math.max(10, k.length + 2) }));
     const libro = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(libro, hoja, "Ventas");
+
+    /* Una fila por pago, para filtrar por método o por máquina (el comentario del pago) */
+    const filasPagos = filas.flatMap((v) =>
+      (v.pagos ?? []).map((p) => ({
+        Fecha: fechaHora(v.fecha),
+        Tienda: nombreTienda(v.tienda_id),
+        Comprobante: numeroDe(v.id),
+        Cliente: v.clientes?.nombre ?? "",
+        "Método de pago": METODO_ETIQUETA[p.metodo as MetodoPago] ?? p.metodo,
+        Monto: p.monto,
+        "Comentario del pago": p.nombre_pagador?.trim() ?? "",
+        Anulada: v.anulada ? "Sí" : "",
+      })),
+    );
+    if (filasPagos.length) {
+      const hojaPagos = XLSX.utils.json_to_sheet(filasPagos);
+      hojaPagos["!cols"] = Object.keys(filasPagos[0]!).map((k) => ({
+        wch: k === "Comentario del pago" ? 40 : Math.max(10, k.length + 2),
+      }));
+      XLSX.utils.book_append_sheet(libro, hojaPagos, "Pagos");
+    }
     XLSX.writeFile(libro, `ventas-${desde}-a-${hasta}.xlsx`);
   };
 

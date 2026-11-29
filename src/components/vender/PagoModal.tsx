@@ -71,7 +71,9 @@ export function PagoModal({
         texto:
           sinNombre.metodo === "partePago"
             ? "Falta describir el equipo recibido"
-            : "Falta el nombre de quien transfirió",
+            : sinNombre.metodo === "credito"
+              ? "Falta anotar la máquina o el detalle del pago con tarjeta"
+              : "Falta el nombre de quien transfirió",
         key: sinNombre.key,
       });
     if (modalidad === "envio" && !envioDetalle.trim())
@@ -279,8 +281,14 @@ export function PagoModal({
                     data-nombre
                     className={`${campo} mt-2`}
                     value={p.nombre}
-                    placeholder="Nombre de quien transfirió"
-                    aria-label="Nombre de quien transfirió"
+                    placeholder={
+                      p.metodo === "credito"
+                        ? "Máquina o detalle (ej. Amaru)"
+                        : "Nombre de quien transfirió"
+                    }
+                    aria-label={
+                      p.metodo === "credito" ? "Máquina o detalle del pago" : "Nombre de quien transfirió"
+                    }
                     onChange={(e) => actualizar(p.key, { nombre: e.target.value })}
                   />
                 )}
